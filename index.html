@@ -679,7 +679,7 @@ function render(){({home:renderHome,count:renderCount,overview:renderOverview,sc
 
 /* ---------- schedule (from the MVP Tracker sheet) ---------- */
 const SCHEDULE=[
-  {id:'F01',day:1,start:'10:00',end:'10:30',who:'Kerem'},
+  {id:'F01',day:1,start:'10:00',end:'10:30',who:'Kerem',closed:'Not counted (MVP closed)'},
   {id:'F02',day:1,start:'12:00',end:'12:30',who:'Lili'},
   {id:'F03',day:1,start:'14:00',end:'14:30',who:'Lili'},
   {id:'F04',day:2,start:'11:00',end:'11:30',who:'Lester'},
@@ -696,6 +696,16 @@ function weekDate(day){ // date of that weekday in the current Mon–Fri week (n
   d.setDate(d.getDate()+(day-wd));
   return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 }
+const schedStatus=x=>matchSlot(x)?'Counted':x.closed||'Not counted yet';
+function reschedNote(x,m){ // linked slot more than an hour off its planned time or on another weekday
+  if(!m)return '';const wd=dateObj(m.slot_date).getDay(),diff=mins(x.start,hm(m.start_time)),off=Math.min(diff,1440-diff);
+  return wd!==x.day||off>60||/reschedul/i.test(m.place||'')?`Rescheduled from ${wd!==x.day?DAYS[x.day].slice(0,3)+' ':''}${x.start} to ${wd!==x.day?DAYS[wd].slice(0,3)+' ':''}${hm(m.start_time)}`:'';
+}
+function suggestCode(row){ // same observer, same weekday, start within ±3 hours, not yet counted; closest wins
+  if(!row.observer||!row.slot_date||!row.start_time)return null;const wd=dateObj(row.slot_date).getDay();
+  const c=SCHEDULE.filter(x=>x.who===row.observer&&x.day===wd&&!x.closed&&!slots.some(s=>s.slot_code===x.id)).map(x=>{const d=mins(x.start,row.start_time);return{x,d:Math.min(d,1440-d)}}).filter(o=>o.d<=180).sort((a,b)=>a.d-b.d);
+  return c.length?c[0].x.id:null;
+}
 function matchSlot(x){const c=chrono();return c.filter(s=>s.slot_code===x.id).pop()||c.filter(s=>!s.slot_code&&s.slot_date&&dateObj(s.slot_date).getDay()===x.day&&hm(s.start_time)===x.start).pop()}
 function renderSched(){
   const box=$('#sched'),people={};
@@ -706,8 +716,8 @@ function renderSched(){
   ${days.map(g=>`<div class="dayhead"><b>${DAYS[g.d]}</b><small>${g.items.length} slot${g.items.length>1?'s':''}</small></div><div class="group">
     ${g.items.map(x=>{const m=matchSlot(x);
       return `<div class="srow"><span class="sid">${x.id}</span><span class="stime">${x.start} – ${x.end}</span>
-        <div><div class="who">${esc(x.who)}</div><div class="st${m?' done':''}">${m?`Counted ${esc(shortDate(m.slot_date))}, ${fmt(tot(m))} people`:'Not counted yet'}</div></div>
-        ${m?`<button type="button" data-a="open" data-s="${esc(m.id)}">Open</button>`:`<button type="button" class="primary" data-a="start" data-x="${x.id}">Start</button>`}</div>`}).join('')}</div>`).join('')}
+        <div><div class="who">${esc(x.who)}</div><div class="st${m?' done':''}">${m?`Counted ${esc(shortDate(m.slot_date))} ${esc(hm(m.start_time))}, ${fmt(tot(m))} movements${reschedNote(x,m)?` · ${esc(reschedNote(x,m))}`:''}`:esc(schedStatus(x))}</div></div>
+        ${m?`<button type="button" data-a="open" data-s="${esc(m.id)}">Open</button>`:x.closed?'':`<button type="button" class="primary" data-a="start" data-x="${x.id}">Start</button>`}</div>`}).join('')}</div>`).join('')}
   <p class="snote">${done} of ${SCHEDULE.length} slots counted. Start fills in the new-slot form with this week’s date, the times and the observer, and links the slot to its ID.</p>`;
 }
 $('#sched').addEventListener('click',e=>{
@@ -891,7 +901,7 @@ async function logExtra(id,d,source){
   if(!error&&data){taps.push(...data);render()}
 }
 async function load(){
-  const [{data,error}]=await Promise.all([sb.from('slots').select('*'),loadTaps(),loadMvp(),loadExp()]);
+  const [{data,error}]=await Promise.all([sb.from('slots').select('*'),loadTaps(),loadMvp(),loadExp(),loadCorr()]);
   if(error){status('Could not load: '+errMsg(error));return}
   slots=data||[];loaded=true;render();status('Live, synced with everyone',true);
 }
@@ -940,6 +950,7 @@ $('#newForm').addEventListener('submit',async e=>{
   const who=$('#nWho').value;if(!who){status('Choose your name first.');$('#nWho').focus();return}
   try{localStorage.setItem('ffc-who',who)}catch(err){}
   const paper=$('#paper').open,row={observer:who,slot_code:pendingCode||null,slot_date:$('#nDate').value,start_time:$('#nStart').value,end_time:$('#nEnd').value||null,place:$('#nPlace').value.trim()||null,in_count:paper?num('#nIn'):0,out_count:paper?num('#nOut'):0,past_count:paper?num('#nPast'):0};
+  let auto=null;if(!row.slot_code){auto=suggestCode(row);row.slot_code=auto}
   const has=row.in_count||row.out_count||row.past_count,lock=paper&&$('#nLock').checked&&has;
   if(lock)row.locked=true;
   const {data,error}=await sb.from('slots').insert(row).select().single();
@@ -947,7 +958,7 @@ $('#newForm').addEventListener('submit',async e=>{
   pendingCode=null;timesTouched=false;endTouched=false;setNowTimes(true);replace(data);
   if(has)logExtra(data.id,{in:row.in_count,out:row.out_count,past:row.past_count},'paper');
   $('#nPlace').value='';for(const id of ['#nIn','#nOut','#nPast'])$(id).value='';$('#paper').open=false;
-  status(lock?'Slot added with your counts and locked':has?'Slot added with your counts':'Slot added, start tapping',true);
+  status((lock?'Slot added with your counts and locked':has?'Slot added with your counts':'Slot added, start tapping')+(auto?`. Linked to schedule ${auto} (same person and weekday, within 3 hours)`:''),true);
 });
 
 const closeModal=()=>{$('#modal').classList.remove('on');editId=null};
@@ -965,12 +976,14 @@ $('#editForm').addEventListener('submit',async e=>{
   logExtra(id,{in:upd.in_count-before.in,out:upd.out_count-before.out,past:upd.past_count-before.past},'edit');
 });
 
+// tap = counted live on the phone; paper = counts typed in afterwards (no live tap rows)
+function slotSource(s){if(!tapsOk)return '';return taps.some(t=>t.slot_id===s.id&&t.source==='tap')?'tap':'paper'}
 function csv(raw){
   const q=v=>{v=String(v??'');return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
-  const rows=[['Date','Day','Start','End','Minutes','Slot ID','Observer','Location','Notes','Went in','Came out','Walked past','Total','In per hour','Out per hour','Past per hour','Walked past %','Library-linked %','Locked']];
+  const rows=[['Date','Day','Start','End','Counted minutes','Schedule ID','Observer','Source (tap / paper)','Location','Notes','Went in','Came out','Walked past','Movements (in + out + past)','Went in per hour','Came out per hour','Walked past per hour','Movements per hour','Walked past %','Library-linked %','Tap log total','Matches tap log','Locked']];
   for(const s of chrono()){
-    const t={in:cnt(s,'in'),out:cnt(s,'out'),past:cnt(s,'past')},d=mins(s.start_time,s.end_time),r=n=>d?r1(n/d*60):'';
-    rows.push([s.slot_date,dayOf(s.slot_date),hm(s.start_time),hm(s.end_time),d||'',s.slot_code||'',s.observer||'',LOCATION,s.place,t.in,t.out,t.past,t.in+t.out+t.past,r(t.in),r(t.out),r(t.past),(t.in+t.out+t.past)?Math.round(t.past/(t.in+t.out+t.past)*100):'',(t.in+t.out+t.past)?Math.round((t.in+t.out)/(t.in+t.out+t.past)*100):'',s.locked?'yes':'no']);
+    const t={in:cnt(s,'in'),out:cnt(s,'out'),past:cnt(s,'past')},sum=t.in+t.out+t.past,d=mins(s.start_time,s.end_time),r=n=>d?r1(n/d*60):'',src=slotSource(s),lg=tapsOk?taps.filter(x=>x.slot_id===s.id).reduce((a,x)=>a+x.delta,0):null;
+    rows.push([s.slot_date,dayOf(s.slot_date),hm(s.start_time),hm(s.end_time),d||'',s.slot_code||'',s.observer||'',src,LOCATION,s.place,t.in,t.out,t.past,sum,r(t.in),r(t.out),r(t.past),r(sum),sum?Math.round(t.past/sum*100):'',sum?Math.round((t.in+t.out)/sum*100):'',src==='tap'?lg:'',src==='tap'?(lg===sum?'yes':'NO'):'',s.locked?'yes':'no']);
   }
   return raw?rows:rows.map(r=>r.map(q).join(',')).join('\n');
 }
@@ -1023,7 +1036,7 @@ function fillCafeSelect(){
 function qStats(list){
   const v=list.filter(o=>o.people!=null),t=v.filter(o=>o.tills>0);
   const sp=v.reduce((a,o)=>a+o.people,0),tp=t.reduce((a,o)=>a+o.people,0),tt=t.reduce((a,o)=>a+o.tills,0);
-  return{n:v.length,avg:v.length?sp/v.length:null,perTill:tt?tp/tt:null,avgTills:t.length?tt/t.length:null,max:v.length?Math.max(...v.map(o=>o.people)):null,last:v.slice().sort((a,b)=>qWhen(a).localeCompare(qWhen(b))).pop()||null};
+  return{n:v.length,nTills:t.length,avg:v.length?sp/v.length:null,perTill:tt?tp/tt:null,avgTills:t.length?tt/t.length:null,max:v.length?Math.max(...v.map(o=>o.people)):null,last:v.slice().sort((a,b)=>qWhen(a).localeCompare(qWhen(b))).pop()||null};
 }
 function perCafe(){return comps.map(c=>({c,s:qStats(qobs.filter(o=>o.competitor_id===c.id))})).filter(x=>x.s.n)}
 
@@ -1164,7 +1177,7 @@ function renderTeam(){
     const extra=slots.filter(s=>s.observer===p&&!SCHEDULE.some(x=>x.who===p&&matchSlot(x)&&matchSlot(x).id===s.id)).length;
     return `<div class="card person"><h3>${esc(p)}${p===me?'<small>You</small>':''}</h3>
       <div class="pstats"><div><b>${done}/${sch.length}</b><span>footfall slots</span></div><div><b>${cafes.length}</b><span>cafés</span></div><div><b>${logs.length}</b><span>queue logs</span></div></div>
-      <div class="ptitle">Footfall slots</div><ul class="plist">${sch.length?sch.map(x=>{const m=matchSlot(x);return `<li><span>${x.id} ${DAYS[x.day].slice(0,3)} ${x.start}–${x.end}</span><span class="${m?'ok':''}">${m?'Counted, '+fmt(tot(m)):'To do'}</span></li>`}).join(''):'<li><span>None scheduled</span><span></span></li>'}
+      <div class="ptitle">Footfall slots</div><ul class="plist">${sch.length?sch.map(x=>{const m=matchSlot(x);return `<li><span>${x.id} ${DAYS[x.day].slice(0,3)} ${x.start}–${x.end}</span><span class="${m?'ok':''}">${m?'Counted, '+fmt(tot(m)):x.closed?esc(x.closed):'To do'}</span></li>`}).join(''):'<li><span>None scheduled</span><span></span></li>'}
         ${extra?`<li><span>Extra slots counted</span><span>${extra}</span></li>`:''}</ul>
       <div class="ptitle">Cafés</div><ul class="plist">${mvpOk?(cafes.length?cafes.map(c=>{const s=qStats(qobs.filter(o=>o.competitor_id===c.id));return `<li><span>${esc(c.name)}</span><span>${s.n?`${s.n} log${s.n>1?'s':''}, avg ${f1(s.avg)}`:'no logs yet'}</span></li>`}).join(''):'<li><span>None claimed</span><span></span></li>'):'<li><span>Needs the database update</span><span></span></li>'}</ul>
       ${logs.length?`<div class="ptitle">Latest queue logs</div><ul class="plist">${logs.slice(0,3).map(o=>`<li><span>${esc(compName(o.competitor_id))}</span><span>${esc(shortDate(o.obs_date))}${o.obs_time?', '+esc(String(o.obs_time).slice(0,5)):''}: ${o.people??'—'}</span></li>`).join('')}</ul>`:''}</div>`};
@@ -1208,16 +1221,30 @@ function mvpDash(){
 
 /* ---------- export ---------- */
 function toCsv(rows){const q=v=>{v=String(v??'');return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};return rows.map(r=>r.map(q).join(',')).join('\n')}
-function datasets(){return baseDatasets().concat(expDatasets())}
+function datasets(){const b=baseDatasets(),c=b.pop();return b.concat(expDatasets(),[c])} // Corrections sheet last
+const BENCHMARK={what:'London independents, desk research (whito.co.uk/cafes/uk-cafe-price-index, 30 Nov 2026; NOT confirmed in store)',value:'Flat white £3.70, latte £3.85, Americano £3.30'};
+let corrs=[],corrOk=null;
+async function loadCorr(){const {data,error}=await sb.from('corrections').select('*').order('id');if(error){corrOk=false;return}corrs=data||[];corrOk=true}
 function baseDatasets(){
-  const sch=[['Slot ID','Day','Start','End','Observer','Status','Counted on','People']].concat(SCHEDULE.slice().sort((a,b)=>a.day-b.day||a.start.localeCompare(b.start)).map(x=>{const m=matchSlot(x);return[x.id,DAYS[x.day],x.start,x.end,x.who,m?'Counted':'Not counted yet',m?m.slot_date:'',m?tot(m):'']}));
+  const sch=[['Schedule ID','Day','Planned start','Planned end','Observer','Status','Counted on (date)','Actual start','Actual end','Counted minutes','Rescheduled','Movements']].concat(SCHEDULE.slice().sort((a,b)=>a.day-b.day||a.start.localeCompare(b.start)).map(x=>{const m=matchSlot(x),rs=reschedNote(x,m);return[x.id,DAYS[x.day],x.start,x.end,x.who,schedStatus(x),m?m.slot_date:'',m?hm(m.start_time):'',m?hm(m.end_time):'',m?mins(m.start_time,m.end_time)||'':'',rs?'yes: '+rs:m?'no':'',m?tot(m):'']}));
+  const counted=SCHEDULE.filter(matchSlot).length;sch.push(['Total','','','','',`${counted} of ${SCHEDULE.length} counted`,'','','','','','']);
   const cafeCols=[['ID','id'],['Group','grp'],['Café','name'],['Address','address'],['Owner','owner'],['Status','status'],['Notes','notes'],['Confirmed flat white (£)','conf_fw'],['Confirmed latte (£)','conf_latte'],['Desk research flat white (£)','ind_fw'],['Desk research latte (£)','ind_latte'],['Price evidence','price_evidence'],['Cup sizes','cup_sizes'],['Student / loyalty offer','offer'],['Walk from CBG (min)','walk_min'],['Walk distance (m)','walk_m'],['Order method','order_method'],['Seating / takeaway / menu','seating'],['Accessibility','accessibility'],['Positioning','positioning'],['Opening hours','hours'],['Research notes','research_notes'],['Sources','sources'],['Walking route','route_url'],['Desk research date','research_date'],['Last edited by','updated_by']];
   const cafes=[cafeCols.map(c=>c[0])].concat(comps.map(c=>cafeCols.map(([,k])=>c[k]??'')));
   const ql=[['Observation ID','Café ID','Café','Observer','Date','Time','People queuing','Tills open','People per till','Notes']].concat(qobs.slice().sort((a,b)=>qWhen(a).localeCompare(qWhen(b))).map(o=>[o.code||'',o.competitor_id,compName(o.competitor_id),o.observer||'',o.obs_date,o.obs_time?String(o.obs_time).slice(0,5):'',o.people??'',o.tills??'',o.tills>0&&o.people!=null?r1(o.people/o.tills):'',o.notes||'']));
   const all=qStats(qobs);
   const qa=[['Café ID','Café','Observations','Average queue','Average tills open','People per open till','Longest queue']].concat(perCafe().sort((a,b)=>b.s.avg-a.s.avg).map(x=>[x.c.id,x.c.name,x.s.n,r1(x.s.avg),x.s.avgTills==null?'':r1(x.s.avgTills),x.s.perTill==null?'':r1(x.s.perTill),x.s.max])).concat([['All','All cafés',all.n,all.avg==null?'':r1(all.avg),all.avgTills==null?'':r1(all.avgTills),all.perTill==null?'':r1(all.perTill),all.max??'']]);
   const a=agg(chrono()),fwP=comps.map(c=>c.conf_fw??c.ind_fw).filter(v=>v!=null).map(Number);
-  const sum=[['Measure','Value'],['Exported',new Date().toLocaleString('en-GB')],['Footfall slots',slots.length],['People counted (footfall)',a.sum],['Went in',a.in],['Came out',a.out],['Walked past',a.past],['People per hour (timed slots)',a.min?Math.round(a.rateAll):''],['Walked past share',a.sum?Math.round(a.past/a.sum*100)+'%':''],['Library-linked share',a.sum?Math.round((a.in+a.out)/a.sum*100)+'%':''],['Queue observations',all.n],['Average queue (people)',all.avg==null?'':r1(all.avg)],['People per open till',all.perTill==null?'':r1(all.perTill)],['Cafés tracked',comps.length],['Cafés claimed',comps.filter(c=>c.owner).length],['Average flat white (£)',fwP.length?Math.round(fwP.reduce((x,y)=>x+y,0)/fwP.length*100)/100:'']];
+  const src=slots.map(slotSource),nTap=src.filter(x=>x==='tap').length,nPaper=src.filter(x=>x==='paper').length,ph=v=>a.min?Math.round(v):'';
+  const sum=[['Measure','Value'],['Exported',new Date().toLocaleString('en-GB')],
+    ['FOOTFALL',''],['Footfall slots',slots.length],['Slots from live taps / from paper',tapsOk?`${nTap} / ${nPaper}`:''],
+    ['Movements counted (in + out + walked past; one person can be counted twice)',a.sum],['Went in',a.in],['Came out',a.out],['Walked past',a.past],
+    ['Counted minutes (total)',a.min],['Movements per hour (from each slot\'s counted minutes)',ph(a.rateAll)],['Went in per hour',ph(a.rate('in'))],['Came out per hour',ph(a.rate('out'))],['Walked past per hour',ph(a.rate('past'))],
+    ['Walked past share',a.sum?Math.round(a.past/a.sum*100)+'%':''],['Library-linked share',a.sum?Math.round((a.in+a.out)/a.sum*100)+'%':''],
+    ['Schedule slots counted',`${SCHEDULE.filter(matchSlot).length} of ${SCHEDULE.length}`],
+    ['QUEUES',''],['Queue observations',all.n],['Average queue (people)',all.avg==null?'':r1(all.avg)],[`People per open till (only observations with tills recorded, n = ${all.nTills})`,all.perTill==null?'':r1(all.perTill)],['Observations with tills recorded',all.nTills],
+    ['CAFÉS',''],['Cafés tracked',comps.length],['Cafés claimed',comps.filter(c=>c.owner).length],['Average flat white (£, in-store price where checked, else desk research)',fwP.length?Math.round(fwP.reduce((x,y)=>x+y,0)/fwP.length*100)/100:''],
+    ['Benchmark: '+BENCHMARK.what,BENCHMARK.value]].concat(expSummary()).concat([['CORRECTIONS',''],['Corrections logged',corrOk?corrs.length:'not set up (run migration-7-cleanup.sql)']]);
+  const cor=[['Date','Record','Field','Old value','New value','Reason','Confirmed by']].concat(corrOk?corrs.map(c=>[c.corrected_on,c.record,c.field,c.old_value??'',c.new_value??'',c.reason??'',c.confirmed_by??'']):[['','Corrections table not set up yet: run migration-7-cleanup.sql in Supabase','','','','','']]);
   return [
     {key:'summary',name:'Summary',file:'summary',rows:sum,desc:'Key figures from every part'},
     {key:'footfall',name:'Footfall slots',file:'footfall',rows:csv(true),desc:'Every slot with counts and rates'},
@@ -1226,6 +1253,7 @@ function baseDatasets(){
     {key:'cafes',name:'Cafés',file:'cafes',rows:cafes,desc:'All competitors with owners, notes, prices and profiles'},
     {key:'queue',name:'Queue log',file:'queue-log',rows:ql,desc:'Every queue observation'},
     {key:'qavg',name:'Queue averages',file:'queue-averages',rows:qa,desc:'Average queue per café and overall'},
+    {key:'corrections',name:'Corrections',file:'corrections',rows:cor,desc:'Every data correction: record, old and new value, reason, who confirmed'},
   ];
 }
 function renderExport(){
@@ -1273,7 +1301,7 @@ async function loadExp(){
   exps=e.data||[];xsess=s.data||[];xtaps=all;expOk=true;
 }
 function xCounts(sid){const c={};for(const t of xtaps)if(t.session_id===sid)c[t.category]=(c[t.category]||0)+t.delta;for(const k in c)c[k]=Math.max(0,c[k]);return c}
-function xTotals(e,list){const t={};for(const k of catsOf(e))t[k.key]=0;let min=0;for(const s of list){const c=xCounts(s.id);for(const k of catsOf(e))t[k.key]+=c[k.key]||0;min+=mins(s.start_time,s.end_time)}return{t,min}}
+function xTotals(e,list){const t={};for(const k of catsOf(e))t[k.key]=0;let min=0;for(const s of list){if(s.excluded)continue;const c=xCounts(s.id);for(const k of catsOf(e))t[k.key]+=c[k.key]||0;min+=mins(s.start_time,s.end_time)}return{t,min}}
 function xEffective(list){
   const out=[],st={};
   for(const t of list.filter(x=>x.source!=='edit').sort((a,b)=>Date.parse(a.at)-Date.parse(b.at))){
@@ -1300,7 +1328,7 @@ function expResults(e,list,title){
       <div class="meter" style="margin-top:8px"><i style="--c:var(${xCol(cmp[0].i)[0]});flex:${a||0.001}"></i><i style="--c:var(${xCol(cmp[1].i)[0]});flex:${b||0.001}"></i></div>
       <div class="mlegend"><span>${esc(cmp[0].k.label)}, ${a}</span><span>${esc(cmp[1].k.label)}, ${b}</span></div>
       ${base?`<p class="cnote" style="margin-top:8px">Together, ${s} choices, equal to ${pct(s,base)} of “${esc(first.label)}”.</p>`:''}</div>`}
-  return `<div class="card"><h3 style="margin-bottom:6px">${esc(title||'Results')}</h3><p class="cnote" style="margin:0 0 12px">${list.length} session${list.length===1?'':'s'}${min?`, ${min} minutes counted`:''}. Each bar counts people; one person can appear in several rows.</p>${rows}${split}</div>`;
+  return `<div class="card"><h3 style="margin-bottom:6px">${esc(title||'Results')}</h3><p class="cnote" style="margin:0 0 12px">${list.filter(s=>!s.excluded).length} session${list.filter(s=>!s.excluded).length===1?'':'s'}${list.some(s=>s.excluded)?` (${list.filter(s=>s.excluded).length} excluded)`:''}${min?`, ${min} minutes counted`:''}. Each bar counts people; one person can appear in several rows.</p>${rows}${split}</div>`;
 }
 
 /* ----- pages ----- */
@@ -1335,7 +1363,7 @@ function renderExperiments(){
     const acts=L2?`<button type="button" data-x="unlock" data-id="${id}">Edit</button>`:`<button type="button" class="ghost" data-x="askdel" data-id="${id}">Delete</button><button type="button" data-x="sedit" data-id="${id}">Edit</button><button type="button" class="primary" data-x="lock" data-id="${id}">Save &amp; lock</button>`;
     const conf=!L2&&xDel===s.id?`<div class="confirm"><b>Delete this session and its counts?</b><button type="button" data-x="keep">Keep it</button><button type="button" class="del" data-x="del" data-id="${id}">Delete session</button></div>`:'';
     return `<article class="slot${L2?' locked':''}" id="xs-${id}"><div class="head"><div><div class="hdate">${esc(dayOf(s.session_date))} ${esc(fmtDate(s.session_date))}</div><div class="htime">${esc(hm(s.start_time))}${s.end_time?' – '+esc(hm(s.end_time)):''}</div>
-      <div class="hmeta">${L2?`<span class="lock">${LOCK_ICON}Locked</span>`:'<span class="live">Counting</span>'}${s.observer?`<span>${esc(s.observer)}</span>`:''}${s.location?`<span>${esc(s.location)}</span>`:''}${dur?`<span>${dur} min</span>`:''}${s.notes?`<span>${esc(s.notes)}</span>`:''}</div></div>
+      <div class="hmeta">${L2?`<span class="lock">${LOCK_ICON}Locked</span>`:'<span class="live">Counting</span>'}${s.observer?`<span>${esc(s.observer)}</span>`:''}${s.location?`<span>${esc(s.location)}</span>`:''}${dur?`<span>${dur} min</span>`:''}${s.excluded?'<span>Excluded from results</span>':''}${s.notes?`<span>${esc(s.notes)}</span>`:''}</div></div>
       <div class="acts">${acts}</div></div><div class="counters">${ctrs}</div>${conf}
       <button type="button" class="tltog" data-x="tl" data-id="${id}" aria-expanded="${xOpenTl.has(s.id)}">${xOpenTl.has(s.id)?'Hide tap times':'Show tap times'}${CHEV}</button>${xOpenTl.has(s.id)?xTimeline(e,s):''}</article>`}).join(''):'<div class="empty">No sessions yet. Start one above when you begin counting.</div>';
 }
@@ -1467,15 +1495,34 @@ function expDash(){
   if(!withData.length)return '';
   return `<div class="bar"><h2>Experiments</h2></div><div class="charts">${withData.map(e=>`<div class="full">${expResults(e,xsess.filter(s=>s.experiment_id===e.id),e.name)}</div>`).join('')}</div>`;
 }
+function expSummary(){ // experiment lines for the Summary sheet
+  if(!expOk)return [];const out=[];
+  for(const e of exps){
+    const ss=xsess.filter(s=>s.experiment_id===e.id);if(!ss.length)continue;
+    const cats=catsOf(e),{t,min}=xTotals(e,ss),base=cats[0],p=(n,d)=>d?Math.round(n/d*100)+'%':'';
+    const cmp=(e.compare||[]).map(k=>cats.findIndex(c=>c.key===k)).filter(i=>i>=0);
+    out.push(['EXPERIMENT: '+e.name,''],[e.name+': sessions',ss.filter(s=>!s.excluded).length+(ss.some(s=>s.excluded)?` (${ss.filter(s=>s.excluded).length} excluded)`:'')]);
+    for(const k of cats)out.push([e.name+': '+k.label,t[k.key]||0]);
+    out.push([e.name+': counted minutes',min]);
+    if(cmp.length===2){
+      const A=cats[cmp[0]],B=cats[cmp[1]],ab=(t[A.key]||0)+(t[B.key]||0);
+      out.push([`${e.name}: % ${lc(B.label)} (of ${ab} A/B choices)`,p(t[B.key]||0,ab)]);
+      for(const k of cats.slice(Math.max(...cmp)+1)){
+        out.push([`${e.name}: % ${lc(k.label)} (of ${lc(B.label)})`,p(t[k.key]||0,t[B.key]||0)],[`${e.name}: % ${lc(k.label)} (of ${lc(base.label)})`,p(t[k.key]||0,t[base.key]||0)]);
+      }
+    }
+  }
+  return out;
+}
 function expDatasets(){
   if(!expOk)return [];
   const out=[];
   for(const e of exps){
     const cats=catsOf(e),ss=xsess.filter(s=>s.experiment_id===e.id).sort((a,b)=>(a.session_date+(a.start_time||'')).localeCompare(b.session_date+(b.start_time||'')));
-    const head=['Date','Day','Start','End','Minutes','Observer','Location','Notes','Locked'].concat(cats.map(k=>k.label)).concat(cats.slice(1).map(k=>k.label+' (% of '+lc(cats[0].label)+')'));
-    const rows=[head].concat(ss.map(s=>{const c=xCounts(s.id),base=c[cats[0]?.key]||0;return [s.session_date,dayOf(s.session_date),hm(s.start_time),hm(s.end_time),mins(s.start_time,s.end_time)||'',s.observer||'',s.location||'',s.notes||'',s.locked?'yes':'no'].concat(cats.map(k=>c[k.key]||0)).concat(cats.slice(1).map(k=>base?Math.round((c[k.key]||0)/base*100):''))}));
-    const {t}=xTotals(e,ss),base=t[cats[0]?.key]||0;
-    rows.push(['Total','','','','','','','',''].concat(cats.map(k=>t[k.key]||0)).concat(cats.slice(1).map(k=>base?Math.round((t[k.key]||0)/base*100):'')));
+    const head=['Date','Day','Start','End','Counted minutes','Observer','Location','Notes','Locked','Excluded'].concat(cats.map(k=>k.label)).concat(cats.slice(1).map(k=>k.label+' (% of '+lc(cats[0].label)+')'));
+    const rows=[head].concat(ss.map(s=>{const c=xCounts(s.id),base=c[cats[0]?.key]||0;return [s.session_date,dayOf(s.session_date),hm(s.start_time),hm(s.end_time),mins(s.start_time,s.end_time)||'',s.observer||'',s.location||'',s.notes||'',s.locked?'yes':'no',s.excluded?'yes':'no'].concat(cats.map(k=>c[k.key]||0)).concat(cats.slice(1).map(k=>base?Math.round((c[k.key]||0)/base*100):''))}));
+    const {t,min}=xTotals(e,ss),base=t[cats[0]?.key]||0;
+    rows.push(['Total (excluded sessions left out)','','','',min||'','','','','',''].concat(cats.map(k=>t[k.key]||0)).concat(cats.slice(1).map(k=>base?Math.round((t[k.key]||0)/base*100):'')));
     out.push({key:'exp-'+e.id,name:('Exp '+e.name).slice(0,31),file:'experiment-'+e.name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,''),rows,desc:`Sessions of “${e.name}” with counts and rates`});
   }
   const byS=new Map(xsess.map(s=>[s.id,s])),byE=new Map(exps.map(e=>[e.id,e]));
@@ -1528,7 +1575,7 @@ if(!window.supabase){status('Could not load the database library. Check your con
 else{
   sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
   load();
-  sb.channel('slots-live').on('postgres_changes',{event:'*',schema:'public',table:'slots'},scheduleRefetch).on('postgres_changes',{event:'INSERT',schema:'public',table:'taps'},scheduleRefetch).on('postgres_changes',{event:'*',schema:'public',table:'competitors'},scheduleRefetch).on('postgres_changes',{event:'*',schema:'public',table:'queue_obs'},scheduleRefetch).on('postgres_changes',{event:'*',schema:'public',table:'experiments'},scheduleRefetch).on('postgres_changes',{event:'*',schema:'public',table:'exp_sessions'},scheduleRefetch).on('postgres_changes',{event:'INSERT',schema:'public',table:'exp_taps'},scheduleRefetch).subscribe();
+  sb.channel('slots-live').on('postgres_changes',{event:'*',schema:'public',table:'slots'},scheduleRefetch).on('postgres_changes',{event:'INSERT',schema:'public',table:'taps'},scheduleRefetch).on('postgres_changes',{event:'*',schema:'public',table:'competitors'},scheduleRefetch).on('postgres_changes',{event:'*',schema:'public',table:'queue_obs'},scheduleRefetch).on('postgres_changes',{event:'*',schema:'public',table:'experiments'},scheduleRefetch).on('postgres_changes',{event:'*',schema:'public',table:'exp_sessions'},scheduleRefetch).on('postgres_changes',{event:'INSERT',schema:'public',table:'exp_taps'},scheduleRefetch).on('postgres_changes',{event:'*',schema:'public',table:'corrections'},scheduleRefetch).subscribe();
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')load()});
 }
 }
