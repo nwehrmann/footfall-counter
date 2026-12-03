@@ -54,21 +54,21 @@ begin
   if mode = 'merge' then
     update public.exp_taps set session_id = main_id where session_id = tail_id;     -- moved, not deleted
     perform pg_temp.fix('BSL session 2026-11-27 12:03 Lester', 'Tap rows (5)', 'session 12:03', 'session 11:30',
-      'Late taps from the 11:30 session (12:03:15–12:04:03); raw taps kept, re-assigned', 'Lester');
+      'Late taps from the 11:30 session (12:03:15–12:04:03); raw taps kept, re-assigned', 'Nathan');
     update public.exp_sessions set end_time = '11:56', notes = pg_temp.addnote(notes, note_merge), locked = true where id = main_id;
-    perform pg_temp.fix('BSL session 2026-11-27 11:30 Lester', 'End', m.end_time, '11:56', 'Counted minutes 25 → 26 after merging the tail taps', 'Lester');
-    perform pg_temp.fix('BSL session 2026-11-27 11:30 Lester', 'Notes', m.notes, pg_temp.addnote(m.notes, note_merge), 'Merge explained on record', 'Lester');
-    if not m.locked then perform pg_temp.fix('BSL session 2026-11-27 11:30 Lester', 'Locked', 'false', 'true', 'Locked after clean-up', 'Lester'); end if;
+    perform pg_temp.fix('BSL session 2026-11-27 11:30 Lester', 'End', m.end_time, '11:56', 'Counted minutes 25 → 26 after merging the tail taps', 'Nathan');
+    perform pg_temp.fix('BSL session 2026-11-27 11:30 Lester', 'Notes', m.notes, pg_temp.addnote(m.notes, note_merge), 'Merge explained on record', 'Nathan');
+    if not m.locked then perform pg_temp.fix('BSL session 2026-11-27 11:30 Lester', 'Locked', 'false', 'true', 'Locked after clean-up', 'Nathan'); end if;
     delete from public.exp_sessions where id = tail_id and not exists (select 1 from public.exp_taps where session_id = tail_id);
     if found is false then raise exception 'Could not remove the empty 12:03 session. Nothing changed.'; end if;
     perform pg_temp.fix('BSL session 2026-11-27 12:03 Lester', 'Session', '12:03–12:33, 5 taps, unlocked', 'Removed (empty after merge)',
-      'Logged as 30 min but only held 1 minute of late taps from the 11:30 session', 'Lester');
+      'Logged as 30 min but only held 1 minute of late taps from the 11:30 session', 'Nathan');
   else
     update public.exp_sessions set excluded = true, locked = true,
            notes = pg_temp.addnote(notes, 'Excluded from results: ' || why) where id = tail_id;
-    perform pg_temp.fix('BSL session 2026-11-27 12:03 Lester', 'Excluded', 'false', 'true', 'Excluded from results: ' || why, 'Lester');
-    perform pg_temp.fix('BSL session 2026-11-27 12:03 Lester', 'Notes', t.notes, pg_temp.addnote(t.notes, 'Excluded from results: ' || why), 'Exclusion explained on record', 'Lester');
-    perform pg_temp.fix('BSL session 2026-11-27 12:03 Lester', 'Locked', t.locked::text, 'true', 'Locked after clean-up', 'Lester');
+    perform pg_temp.fix('BSL session 2026-11-27 12:03 Lester', 'Excluded', 'false', 'true', 'Excluded from results: ' || why, 'Nathan');
+    perform pg_temp.fix('BSL session 2026-11-27 12:03 Lester', 'Notes', t.notes, pg_temp.addnote(t.notes, 'Excluded from results: ' || why), 'Exclusion explained on record', 'Nathan');
+    perform pg_temp.fix('BSL session 2026-11-27 12:03 Lester', 'Locked', t.locked::text, 'true', 'Locked after clean-up', 'Nathan');
   end if;
 end $$;
 
@@ -84,8 +84,8 @@ begin
     if last_tap is distinct from v.en then raise exception 'Rishi slot % last tap is %, expected %. Nothing changed.', v.st, last_tap, v.en; end if;
     update public.slots set end_time = v.en, place = pg_temp.addnote(place, 'Counting stopped at last tap') where id = s.id;
     perform pg_temp.fix('Footfall slot 2026-12-02 ' || v.st || ' Rishi', 'End', s.end_time, v.en || ' (' || v.mi || ' min)',
-      'Counting stopped at last tap (' || v.en || '); 30 min was the default length', 'Rishi');
-    perform pg_temp.fix('Footfall slot 2026-12-02 ' || v.st || ' Rishi', 'Notes', s.place, pg_temp.addnote(s.place, 'Counting stopped at last tap'), 'Correction noted on record', 'Rishi');
+      'Counting stopped at last tap (' || v.en || '); 30 min was the default length', 'Nathan');
+    perform pg_temp.fix('Footfall slot 2026-12-02 ' || v.st || ' Rishi', 'Notes', s.place, pg_temp.addnote(s.place, 'Counting stopped at last tap'), 'Correction noted on record', 'Nathan');
   end loop;
 end $$;
 
@@ -100,11 +100,11 @@ begin
   if p is null then
     delete from public.queue_obs where id = o.id;
     perform pg_temp.fix('Queue Q10 (C10 Pret Strand, Kerem, 2026-11-26)', 'Observation', 'no queue count; ' || coalesce(o.notes, ''), 'Deleted',
-      'Empty observation with no count; Kerem has no figure for it', 'Kerem');
+      'Empty observation with no count; Kerem has no figure for it', 'Nathan');
   else
     update public.queue_obs set people = p, notes = pg_temp.addnote(notes, 'Count added from Kerem') where id = o.id;
-    perform pg_temp.fix('Queue Q10', 'People queuing', null, p::text, 'Count supplied by Kerem after the MVP', 'Kerem');
-    perform pg_temp.fix('Queue Q10', 'Notes', o.notes, pg_temp.addnote(o.notes, 'Count added from Kerem'), 'Correction noted on record', 'Kerem');
+    perform pg_temp.fix('Queue Q10', 'People queuing', null, p::text, 'Count supplied by Kerem after the MVP', 'Nathan');
+    perform pg_temp.fix('Queue Q10', 'Notes', o.notes, pg_temp.addnote(o.notes, 'Count added from Kerem'), 'Correction noted on record', 'Nathan');
   end if;
 end $$;
 
